@@ -1,49 +1,32 @@
 import serial
+import serial.tools.list_ports
 import pygame
 import threading
-import time
 import math
 
-# ============================================================
-# AYARLAR
-# ============================================================
-
-SERIAL_PORT = "/dev/ttyUSB0"
 BAUDRATE = 9600
 
-# Ekran
 WIDTH = 1000
 HEIGHT = 600
 FPS = 60
 
-# Joystick
 ADC_MIN = 0
 ADC_MAX = 4095
 
-# Paddle
 PADDLE_WIDTH = 18
 PADDLE_HEIGHT = 110
 PADDLE_MARGIN = 30
 
-# Top
 BALL_SIZE = 16
 BALL_SPEED_X = 6
 BALL_SPEED_Y = 4
 
-# Paddle hareketi
 MAX_PADDLE_SPEED = 14
 
-# "Minik altın oran dokunuşu"
 PHI = (1 + math.sqrt(5)) / 2
-SMOOTH_GAIN = 1 / (PHI ** 3)   # yaklaşık 0.236
+SMOOTH_GAIN = 1 / (PHI ** 3)
 
-# Paket başlangıç byte'ı
 HEADER = 0xAA
-
-
-# ============================================================
-# GLOBAL JOYSTICK DEĞERLERİ
-# ============================================================
 
 player1_adc = 2048
 player2_adc = 2048
@@ -51,25 +34,46 @@ player2_adc = 2048
 serial_running = True
 
 
-# ============================================================
-# UART OKUYUCU
-# ============================================================
+def find_serial_port():
+    ports = list(serial.tools.list_ports.comports())
+
+    if not ports:
+        print("No serial port found.")
+        return None
+
+    print("Available serial ports:")
+
+    for port in ports:
+        print(f"  {port.device} - {port.description}")
+
+    selected_port = ports[0].device
+
+    print(f"\nUsing serial port: {selected_port}")
+
+    return selected_port
+
 
 def serial_reader():
     global player1_adc, player2_adc
     global serial_running
 
+    serial_port = find_serial_port()
+
+    if serial_port is None:
+        serial_running = False
+        return
+
     try:
         ser = serial.Serial(
-            SERIAL_PORT,
+            serial_port,
             BAUDRATE,
             timeout=0.1
         )
 
-        print(f"UART bağlandı: {SERIAL_PORT} @ {BAUDRATE}")
+        print(f"UART connected: {serial_port} @ {BAUDRATE}")
 
     except Exception as e:
-        print("UART açılamadı:")
+        print("Could not open UART:")
         print(e)
         serial_running = False
         return
@@ -77,79 +81,45 @@ def serial_reader():
     buffer = bytearray()
 
     while serial_running:
-
         data = ser.read(64)
 
         if data:
             buffer.extend(data)
 
-        # Paket:
-        #
-        # AA
-        # P1 LSB
-        # P1 MSB
-        # P2 LSB
-        # P2 MSB
-
         while True:
-
-            # Header bul
             try:
                 index = buffer.index(HEADER)
             except ValueError:
-                # Header yoksa eski verileri temizle
                 buffer.clear()
                 break
 
-            # Header'dan önceki gereksiz byte'ları at
             if index > 0:
                 del buffer[:index]
 
-            # Henüz tam paket gelmediyse bekle
             if len(buffer) < 5:
                 break
 
-            # Paket hazır
             p1_lsb = buffer[1]
             p1_msb = buffer[2]
 
             p2_lsb = buffer[3]
             p2_msb = buffer[4]
 
-            # 2 byte -> 12 bit ADC
             p1 = p1_lsb | (p1_msb << 8)
             p2 = p2_lsb | (p2_msb << 8)
 
-            # Güvenlik için 0-4095 arasında tut
             p1 = max(0, min(4095, p1))
             p2 = max(0, min(4095, p2))
 
             player1_adc = p1
             player2_adc = p2
 
-            # Paketi tüket
             del buffer[:5]
 
     ser.close()
 
 
-# ============================================================
-# ADC -> EKRAN KOORDİNATI
-# ============================================================
-
 def adc_to_screen_y(adc):
-    """
-    ADC:
-        0    = ekranın altı
-        4095 = ekranın üstü
-
-    Pygame:
-        0    = ekranın üstü
-        HEIGHT = ekranın altı
-
-    Bu yüzden ters çeviriyoruz.
-    """
-
     adc = max(ADC_MIN, min(ADC_MAX, adc))
 
     normalized = adc / ADC_MAX
@@ -157,31 +127,15 @@ def adc_to_screen_y(adc):
     return HEIGHT - normalized * HEIGHT
 
 
-# ============================================================
-# PADDLE HAREKETİ
-# ============================================================
-
 def move_paddle(current_y, target_y, dt):
-    """
-    Paddle hedefe olan mesafe büyüdükçe hızlı,
-    küçüldükçe yavaş hareket eder.
-
-    Ayrıca küçük bir smoothing uygulanır.
-    """
-
     error = target_y - current_y
 
-    # Çok küçük farkları yok say
     if abs(error) < 1:
         return current_y
 
-    # Mesafeye bağlı hız
     speed = abs(error) * SMOOTH_GAIN
 
-    # Minimum hareket
     speed = max(speed, 1.5)
-
-    # Maximum hareket
     speed = min(speed, MAX_PADDLE_SPEED)
 
     if error > 0:
@@ -189,7 +143,6 @@ def move_paddle(current_y, target_y, dt):
     else:
         current_y -= speed
 
-    # Paddle'ın ekran dışına çıkmasını engelle
     half = PADDLE_HEIGHT / 2
 
     current_y = max(
@@ -200,10 +153,6 @@ def move_paddle(current_y, target_y, dt):
     return current_y
 
 
-# ============================================================
-# OYUNU BAŞLAT
-# ============================================================
-
 pygame.init()
 
 screen = pygame.display.set_mode((WIDTH, HEIGHT))
@@ -212,11 +161,6 @@ pygame.display.set_caption("UART Joystick Pong")
 clock = pygame.time.Clock()
 
 font = pygame.font.SysFont(None, 28)
-
-
-# ============================================================
-# BAŞLANGIÇ KONUMU
-# ============================================================
 
 paddle1_y = HEIGHT / 2
 paddle2_y = HEIGHT / 2
@@ -230,11 +174,6 @@ ball_vy = BALL_SPEED_Y
 score1 = 0
 score2 = 0
 
-
-# ============================================================
-# UART THREAD
-# ============================================================
-
 uart_thread = threading.Thread(
     target=serial_reader,
     daemon=True
@@ -242,35 +181,19 @@ uart_thread = threading.Thread(
 
 uart_thread.start()
 
-
-# ============================================================
-# ANA OYUN DÖNGÜSÜ
-# ============================================================
-
 running = True
 
 while running:
 
     dt = clock.tick(FPS) / 1000.0
 
-    # --------------------------------------------------------
-    # EVENT
-    # --------------------------------------------------------
-
     for event in pygame.event.get():
-
         if event.type == pygame.QUIT:
             running = False
-
-
-    # --------------------------------------------------------
-    # JOYSTICK HEDEFLERİ
-    # --------------------------------------------------------
 
     target1_y = adc_to_screen_y(player1_adc)
     target2_y = adc_to_screen_y(player2_adc)
 
-    # Paddle'ları joystick hedeflerine götür
     paddle1_y = move_paddle(
         paddle1_y,
         target1_y,
@@ -283,34 +206,16 @@ while running:
         dt
     )
 
-
-    # --------------------------------------------------------
-    # TOP HAREKETİ
-    # --------------------------------------------------------
-
     ball_x += ball_vx
     ball_y += ball_vy
 
-
-    # --------------------------------------------------------
-    # ÜST / ALT DUVAR
-    # --------------------------------------------------------
-
     if ball_y - BALL_SIZE / 2 <= 0:
-
         ball_y = BALL_SIZE / 2
         ball_vy *= -1
 
-
     if ball_y + BALL_SIZE / 2 >= HEIGHT:
-
         ball_y = HEIGHT - BALL_SIZE / 2
         ball_vy *= -1
-
-
-    # --------------------------------------------------------
-    # PADDLE RECT'LERİ
-    # --------------------------------------------------------
 
     paddle1_rect = pygame.Rect(
         PADDLE_MARGIN,
@@ -333,33 +238,20 @@ while running:
         BALL_SIZE
     )
 
-
-    # --------------------------------------------------------
-    # PADDLE 1 ÇARPIŞMA
-    # --------------------------------------------------------
-
     if ball_rect.colliderect(paddle1_rect) and ball_vx < 0:
 
         ball_x = paddle1_rect.right + BALL_SIZE / 2
-
         ball_vx *= -1
 
-        # Topa paddle'ın vurduğu yere göre açı ver
         offset = (
             ball_y - paddle1_y
         ) / (PADDLE_HEIGHT / 2)
 
         ball_vy = offset * 6
 
-
-    # --------------------------------------------------------
-    # PADDLE 2 ÇARPIŞMA
-    # --------------------------------------------------------
-
     if ball_rect.colliderect(paddle2_rect) and ball_vx > 0:
 
         ball_x = paddle2_rect.left - BALL_SIZE / 2
-
         ball_vx *= -1
 
         offset = (
@@ -367,11 +259,6 @@ while running:
         ) / (PADDLE_HEIGHT / 2)
 
         ball_vy = offset * 6
-
-
-    # --------------------------------------------------------
-    # SKOR
-    # --------------------------------------------------------
 
     if ball_x < 0:
 
@@ -383,7 +270,6 @@ while running:
         ball_vx = BALL_SPEED_X
         ball_vy = BALL_SPEED_Y
 
-
     if ball_x > WIDTH:
 
         score1 += 1
@@ -394,15 +280,8 @@ while running:
         ball_vx = -BALL_SPEED_X
         ball_vy = BALL_SPEED_Y
 
-
-    # ========================================================
-    # ÇİZİM
-    # ========================================================
-
     screen.fill((15, 15, 20))
 
-
-    # Orta çizgi
     for y in range(0, HEIGHT, 30):
         pygame.draw.rect(
             screen,
@@ -410,8 +289,6 @@ while running:
             (WIDTH // 2 - 2, y, 4, 15)
         )
 
-
-    # Paddle'lar
     pygame.draw.rect(
         screen,
         (80, 220, 255),
@@ -424,16 +301,12 @@ while running:
         paddle2_rect
     )
 
-
-    # Top
     pygame.draw.rect(
         screen,
         (255, 255, 255),
         ball_rect
     )
 
-
-    # Skor
     score_text = font.render(
         f"{score1}        {score2}",
         True,
@@ -448,8 +321,6 @@ while running:
         )
     )
 
-
-    # Debug ADC
     debug = font.render(
         f"P1: {player1_adc}    P2: {player2_adc}",
         True,
@@ -458,15 +329,8 @@ while running:
 
     screen.blit(debug, (20, 20))
 
-
     pygame.display.flip()
-
-
-# ============================================================
-# KAPAT
-# ============================================================
 
 serial_running = False
 
 pygame.quit()
-
