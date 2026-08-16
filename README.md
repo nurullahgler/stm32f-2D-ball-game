@@ -5,7 +5,7 @@ Get two potentiometers or joysticks and connect their analog outputs to ADC1_IN1
 
 You'll also need a UART receiver to get the analog data in this project. Connect USART1_TX (probably PA9 for the F4 series) to your UART receiver's RX pin, and connect the UART receiver's GND to your system's ground.
 
-First, plug in the STM32, then the UART receiver, and lastly run the program.
+First, plug in the STM32, then the UART receiver, and lastly run the program (a.py).
 
 !!! BE COMPLETELY SURE THAT YOU ARE USING THE `/Device` FOLDER CREATED FOR YOUR CHIP !!! (You can generate it using STM32CubeMX.)
 If you are using an STM32F411 you can directly use this project.
